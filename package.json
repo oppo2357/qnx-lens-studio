@@ -1,0 +1,23 @@
+{
+  "name": "qnx-lens-studio",
+  "version": "1.0.0",
+  "description": "Cross-platform host-based static analyzer, SCHED_SPORADIC real-time simulator, slog2info/pidin inspector, and 5-lab interactive codelab for QNX OS 8.0.",
+  "type": "module",
+  "bin": {
+    "qnx-lens": "./cli/qnx-lens.mjs"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "cli": "node ./cli/qnx-lens.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

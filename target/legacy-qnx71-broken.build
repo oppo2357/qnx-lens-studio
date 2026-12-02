@@ -1,0 +1,23 @@
+# Legacy QNX 7.1 Robotics IFS - intentionally broken for QNX-Lens migration demo
+[virtual=x86_64,elf] .boot = {
+    startup-x86 -v
+    procnto-smp -v
+}
+
+[+script] .script = {
+    display_msg "Booting legacy robotics image..."
+    sched_aps CONTROL 55 15
+    aps create -b 30 TELEMETRY
+    io-pkt-v6-hc -d e1000 &
+    tracelogger -n 8 -f /dev/shmem/trace.kev &
+    [+session] ksh &
+}
+
+[type=link] /bin/sh=/bin/ksh
+[type=link] /usr/lib/ldqnx-64.so.2=/proc/boot/libc.so
+
+[perms = 0777]
+bin/ksh
+sbin/io-pkt-v6-hc
+lib/libc.so.5
+bin/ksh
