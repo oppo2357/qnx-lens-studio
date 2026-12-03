@@ -1,4 +1,4 @@
-# QNX OS 8.0 Raspberry Pi 5 Robotics IFS
+# QNX OS 8.0 Raspberry Pi 5 (BCM2712) Robotics IFS
 [virtual=aarch64le,raw] .boot = {
     startup-bcm2712 -v
     procnto-smp-instr -v
@@ -7,13 +7,14 @@
 [+script] .script = {
     PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin
     LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib:/lib/dll
-    display_msg "Starting QNX OS 8.0 Raspberry Pi 5 Robotics Node..."
+    display_msg "Starting QNX OS 8.0 Raspberry Pi 5 (BCM2712) Robotics Node..."
 
     slogger2 -s 64k &
-    waitfor /dev/slogger2 5
+    waitfor /dev/slog 5
 
-    io-sock -m phy -m fdt -d genet &
-    waitfor /dev/io-sock 5
+    # Raspberry Pi 5 uses RP1 Cadence GEM Ethernet (devs-cgem.so), NOT Pi 4 genet
+    io-sock -m phy -m fdt -d cgem &
+    if_up -p cgem0
 
     qnx8_telemetry_probe &
     [+session] ksh &
@@ -26,8 +27,15 @@
 /usr/lib/ldqnx-64.so.2=ldqnx-64.so.2
 lib/libc.so.6
 lib/libgcc_s.so.1
+lib/libslog2.so
+lib/libsocket.so
+lib/dll/devs-cgem.so
+lib/dll/mods-phy.so
+lib/dll/mods-fdt.so
+lib/dll/mods-phy_fdt.so
 sbin/slogger2
 sbin/io-sock
+sbin/if_up
 bin/ksh
 bin/slog2info
 bin/pidin

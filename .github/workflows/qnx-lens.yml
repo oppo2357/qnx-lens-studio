@@ -1,0 +1,38 @@
+name: QNX-Lens CI & Buildfile SARIF Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Compile C telemetry probe (host POSIX smoke check)
+        run: |
+          gcc -O2 -Wall -Wextra -Werror -pthread -o /tmp/qnx8_telemetry_probe target/qnx8_telemetry_probe.c
+          /tmp/qnx8_telemetry_probe
+      - name: Lint QNX OS 8.0 target buildfiles & emit SARIF
+        run: |
+          node cli/qnx-lens.mjs lint target/rpi5-robotics.build --format sarif > rpi5.sarif
+          node cli/qnx-lens.mjs lint target/qemu-x86_64-dev.build --format sarif > qemu.sarif
+      - name: Upload QNX-Lens SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        continue-on-error: true
+        with:
+          sarif_file: rpi5.sarif

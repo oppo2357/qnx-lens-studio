@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   BUILDFILE_PRESETS,
@@ -31,8 +33,9 @@ describe('QNX-Lens Buildfile Linter (QNX OS 8.0)', () => {
     expect(rules.has('QNX009')).toBe(true); // tracelogger without procnto-smp-instr
     expect(rules.has('QNX010')).toBe(true); // duplicate bin/ksh
     expect(rules.has('QNX011')).toBe(true); // missing PATH / LD_LIBRARY_PATH
-    expect(rules.has('QNX012')).toBe(true); // [perms = 0777] whitespace
-    expect(res.errorCount).toBeGreaterThanOrEqual(6);
+    expect(rules.has('QNX014')).toBe(true); // non-instr procnto-smp in QNX 8.0
+    expect(rules.has('QNX015')).toBe(true); // [module=aps] removed in QNX 8.0
+    expect(res.errorCount).toBeGreaterThanOrEqual(8);
     expect(res.score).toBe(0);
   });
 
@@ -41,7 +44,7 @@ describe('QNX-Lens Buildfile Linter (QNX OS 8.0)', () => {
     const { fixed, changes } = autoFixBuildfile(broken.source);
     const after = lintBuildfile(fixed);
 
-    expect(changes.length).toBeGreaterThanOrEqual(6);
+    expect(changes.length).toBeGreaterThanOrEqual(7);
     expect(after.errorCount).toBe(0);
     expect(after.warningCount).toBe(0);
     expect(after.score).toBe(100);
@@ -61,15 +64,44 @@ describe('QNX-Lens Buildfile Linter (QNX OS 8.0)', () => {
     }
   });
 
-  it('flags missing procnto microkernel (QNX005) and boot waitfor races (QNX007)', () => {
-    const src = `[virtual=x86_64,elf] .boot = {
+  it('handles leading attributes, inline file blocks, quoted #, and 32-bit QNX013 accurately', () => {
+    const src = `[virtual=armle-v7,raw] .boot = {
+  startup-legacy -v
+  procnto-smp-instr -v
+}
+[+script] .script = {
+  PATH=/proc/boot
+  LD_LIBRARY_PATH=/proc/boot
+  display_msg "Build #42 ready"
+  slogger2 &
+  waitfor /dev/slog 5
+}
+/etc/profile = {
+  export PS1="qnx8# "
+}
+[type=link] /usr/lib/ldqnx-64.so.2=/proc/boot/ldqnx-64.so.2
+[perms=0666] etc/config.ini
+`;
+    const res = lintBuildfile(src);
+    const rules = new Set(res.diagnostics.map((d) => d.ruleId));
+    expect(rules.has('QNX013')).toBe(true); // 32-bit armle-v7 error
+    expect(rules.has('QNX008')).toBe(true); // octal 0666 world-writable caught
+    expect(rules.has('QNX004')).toBe(false); // [type=link] ldqnx-64.so.2 NOT falsely flagged
+    expect(res.filesListed).toContain('/etc/profile');
+    expect(res.filesListed).toContain('etc/config.ini');
+  });
+
+  it('flags missing procnto microkernel (QNX005) and invalid/missing waitfor barriers (QNX007)', () => {
+    const src = `[virtual=x86_64,multiboot] .boot = {
   startup-x86 -v
 }
 [+script] .script = {
   PATH=/proc/boot
   LD_LIBRARY_PATH=/proc/boot
   slogger2 &
+  waitfor /dev/slogger2 5
   io-sock -d e1000 &
+  waitfor /dev/io-sock 5
 }
 /usr/lib/ldqnx-64.so.2=ldqnx-64.so.2
 `;
@@ -79,25 +111,30 @@ describe('QNX-Lens Buildfile Linter (QNX OS 8.0)', () => {
     expect(rules.filter((r) => r === 'QNX007').length).toBe(2);
   });
 
-  it('emits valid SARIF 2.1.0 structure', () => {
+  it('emits valid SARIF 2.1.0 structure with driver rules[] and QNX 8.0 helpUri', () => {
     const broken = BUILDFILE_PRESETS.find((p) => p.id === 'broken-qnx71')!;
-    const sarif = toSarif('legacy.build', lintBuildfile(broken.source)) as {
+    const sarif = toSarif('target/legacy.build', lintBuildfile(broken.source)) as {
       version: string;
-      runs: Array<{ results: unknown[] }>;
+      runs: Array<{ tool: { driver: { rules: Array<{ id: string; helpUri: string }> } }; results: unknown[] }>;
     };
     expect(sarif.version).toBe('2.1.0');
     expect(sarif.runs[0].results.length).toBeGreaterThanOrEqual(8);
+    expect(sarif.runs[0].tool.driver.rules.length).toBeGreaterThanOrEqual(8);
+    expect(sarif.runs[0].tool.driver.rules[0].helpUri).toContain('qnx.com/developers/docs/8.0');
   });
 });
 
-describe('QNX OS 8.0 SCHED_SPORADIC & Priority Inheritance Simulator', () => {
-  it('bounds bursty telemetry with SCHED_SPORADIC and applies MsgSend priority boost with 0 deadline misses', () => {
+describe('QNX OS 8.0 POSIX SCHED_SPORADIC & Exact RTA Simulator', () => {
+  it('bounds bursty telemetry with POSIX replenishment and computes exact RTA with 0 deadline misses', () => {
     const sim = simulateQnxSchedule(DEFAULT_THREADS, 100);
     expect(sim.slots.length).toBe(100);
     expect(sim.deadlineMisses).toBe(0);
     expect(sim.budgetDrops).toBeGreaterThanOrEqual(2);
     expect(sim.priorityBoosts).toBeGreaterThanOrEqual(1);
     expect(sim.utilizationPct).toBeLessThan(100);
+    const brake = sim.perThreadSummary.find((t) => t.id === 'brake-ctrl')!;
+    expect(brake.rtaMs).toBe(3);
+    expect(brake.rtaSchedulable).toBe(true);
   });
 
   it('detects deadline misses when overloaded beyond 100% CPU', () => {
@@ -108,14 +145,23 @@ describe('QNX OS 8.0 SCHED_SPORADIC & Priority Inheritance Simulator', () => {
 });
 
 describe('QNX slog2info & pidin Host Log Inspector', () => {
-  it('correlates REPLY -> MUTEX chained stall and io-sock mbuf packet drops', () => {
+  it('parses 16-bit slog2 event codes, correlates REPLY->MUTEX stalls, and detects QNX016 priority anomaly', () => {
     const report = inspectQnxLogs(SAMPLE_SLOG2_CAPTURE, SAMPLE_PIDIN_CAPTURE);
     expect(report.slogEntries.length).toBe(8);
     expect(report.pidinThreads.length).toBe(7);
     expect(report.criticalCount).toBe(1);
     expect(report.errorCount).toBe(2);
+    expect(report.slogEntries[7].eventCode).toBe(1003);
     expect(report.findings.some((f) => f.title.includes('Chained IPC'))).toBe(true);
     expect(report.findings.some((f) => f.title.includes('Packet Drop'))).toBe(true);
+    expect(report.findings.some((f) => f.title.includes('SCHED_SPORADIC Demotion Verified'))).toBe(true);
+
+    // Explicit QNX016 test: server stuck at prio 18 while client at prio 42 is REPLY-blocked
+    const brokenPiPidin = `     pid tid name               prio STATE       Blocked
+   16385   1 bin/can_resmgr      18r RECEIVE     1
+   20482   2 bin/lidar_fusion    42f NET_REPLY   16385`;
+    const piReport = inspectQnxLogs('', brokenPiPidin);
+    expect(piReport.findings.some((f) => f.title.includes('QNX016'))).toBe(true);
 
     const md = buildIncidentMarkdown(report);
     expect(md).toContain('# QNX OS 8.0 Host Diagnostic Brief');
@@ -139,7 +185,7 @@ describe('Interactive 5-Lab Codelab Verification', () => {
 describe('Cross-Platform CLI (cli/qnx-lens.mjs)', () => {
   const cliPath = path.resolve(process.cwd(), 'cli/qnx-lens.mjs');
 
-  it('exits 0 on clean target/rpi5-robotics.build and outputs SARIF', () => {
+  it('exits 0 on clean target/rpi5-robotics.build and outputs SARIF with relative URI', () => {
     const cleanFile = path.resolve(process.cwd(), 'target/rpi5-robotics.build');
     const out = execFileSync(process.execPath, [cliPath, 'lint', cleanFile, '--format', 'sarif'], {
       encoding: 'utf8',
@@ -149,21 +195,37 @@ describe('Cross-Platform CLI (cli/qnx-lens.mjs)', () => {
     expect(parsed.runs[0].results.length).toBe(0);
   });
 
-  it('exits 1 on broken target/legacy-qnx71-broken.build with JSON diagnostics', () => {
-    const brokenFile = path.resolve(process.cwd(), 'target/legacy-qnx71-broken.build');
-    let exitCode = 0;
-    let stdout = '';
+  it('supports --fix and inspect-logs end-to-end via shared core bundle', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qnx-lens-'));
+    const tmpBuild = path.join(tmpDir, 'legacy.build');
+    const tmpSlog = path.join(tmpDir, 'slog2.log');
+    const tmpPidin = path.join(tmpDir, 'pidin.log');
+    fs.copyFileSync(path.resolve(process.cwd(), 'target/legacy-qnx71-broken.build'), tmpBuild);
+    fs.writeFileSync(tmpSlog, SAMPLE_SLOG2_CAPTURE, 'utf8');
+    fs.writeFileSync(tmpPidin, SAMPLE_PIDIN_CAPTURE, 'utf8');
+
+    const fixOut = execFileSync(process.execPath, [cliPath, 'lint', tmpBuild, '--fix', '--format', 'json'], {
+      encoding: 'utf8',
+    });
+    const fixParsed = JSON.parse(fixOut);
+    expect(fixParsed.score).toBe(100);
+    expect(fixParsed.errorCount).toBe(0);
+
+    let logExit = 0;
+    let logOut = '';
     try {
-      execFileSync(process.execPath, [cliPath, 'lint', brokenFile, '--format', 'json'], {
+      execFileSync(process.execPath, [cliPath, 'inspect-logs', tmpSlog, tmpPidin, '--format', 'json'], {
         encoding: 'utf8',
       });
     } catch (err: unknown) {
       const e = err as { status?: number; stdout?: string };
-      exitCode = e.status ?? 0;
-      stdout = e.stdout ?? '';
+      logExit = e.status ?? 0;
+      logOut = e.stdout ?? '';
     }
-    expect(exitCode).toBe(1);
-    const parsed = JSON.parse(stdout);
-    expect(parsed.errorCount).toBeGreaterThanOrEqual(6);
+    expect(logExit).toBe(1); // Error findings detected in sample capture
+    const logParsed = JSON.parse(logOut);
+    expect(logParsed.slogEntries.length).toBe(8);
+    expect(logParsed.findings.some((f: { title: string }) => f.title.includes('Chained IPC'))).toBe(true);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 });

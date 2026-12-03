@@ -1,5 +1,5 @@
 # QNX OS 8.0 QEMU x86_64 Virtual Target IFS
-[virtual=x86_64,elf] .boot = {
+[virtual=x86_64,multiboot] .boot = {
     startup-x86 -v
     procnto-smp-instr -v
 }
@@ -10,13 +10,13 @@
     display_msg "Starting QNX OS 8.0 QEMU x86_64 Dev Image..."
 
     slogger2 -s 128k &
-    waitfor /dev/slogger2 5
+    waitfor /dev/slog 5
 
     pci-server --bus-scan-limit=1 &
     waitfor /dev/pci 5
 
     io-sock -m pci -m phy -d e1000 &
-    waitfor /dev/io-sock 5
+    if_up -p em0
 
     [+session] ksh &
 }
@@ -28,9 +28,15 @@
 /usr/lib/ldqnx-64.so.2=ldqnx-64.so.2
 lib/libc.so.6
 lib/libgcc_s.so.1
+lib/libslog2.so
+lib/libsocket.so
+lib/dll/devs-em.so
+lib/dll/mods-pci.so
+lib/dll/mods-phy.so
 sbin/slogger2
 sbin/pci-server
 sbin/io-sock
+sbin/if_up
 bin/ksh
 bin/slog2info
 bin/pidin

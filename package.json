@@ -8,9 +8,10 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build:cli": "vite build --config vite.cli.config.ts",
+    "build": "npm run build:cli && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "npm run build:cli && vitest run",
     "cli": "node ./cli/qnx-lens.mjs"
   },
   "license": "MIT",
